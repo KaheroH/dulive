@@ -1,0 +1,22 @@
+[package]
+name = "dulive"
+version = "0.1.0"
+edition = "2024"
+description = "Live disk-usage tree that shows growth, moves and deletions as they happen"
+license = "MIT"
+repository = "https://github.com/KaheroH/dulive"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+color-eyre = "0.6.5"
+hashbrown = "0.17.2"
+jiff = "1.1.1"
+notify = "9.0.0"
+ratatui = "0.30.2"
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-error = "0.2.1"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
