@@ -16,7 +16,14 @@ DULIVE_LOG=debug dulive ~/projects
 
 Keys are Colemak first: `n`/`e` move down and up, `h`/`i` fold and unfold (arrows and
 `j`/`k`/`l` work too), `g`/`G` jump to the top or bottom, `s` switches between size
-and name order, `tab` hides the log, `c` clears it, and `q` or `ctrl+c` quits.
+and name order, `tab` hides the log, `c` clears it, `t` opens the flow view, and `q` or
+`ctrl+c` quits.
+
+The flow view ([flowmap](https://github.com/KaheroH/flowmap)) is dulive's own telemetry as a
+topology: event loop, app state, size tree, and the kernel (inotify, filesystem) they call,
+with rates and warn/error counts per component, each component's logs, and Enter to open a
+record's whole trace. Each key press, watcher batch and scan carries its own `trace_id`.
+`t`, `Esc` or `q` closes it.
 
 ## How it works
 

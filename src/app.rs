@@ -12,7 +12,7 @@ use notify::{
     event::{ModifyKind, RenameMode},
 };
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tracing::{debug, error, info, instrument, warn};
+use tracing::{debug, error, info, info_span, instrument, warn};
 
 use crate::model::{Change, ChangeKind, Id, ROOT, Tree};
 
@@ -78,6 +78,14 @@ pub struct App {
     /// produces bogus "created" lines.
     pub scanning: bool,
     pub scan_started: Instant,
+    /// Trace ID of the current scan. Every slice of one scan shares it, so the flow view
+    /// shows a scan as one trace. A rescan after overflow gets a new one.
+    pub scan_trace: String,
+    /// The in-app topology and trace view of dulive's own telemetry, when logging set one up.
+    pub flow: Option<flowmap::FlowView>,
+    /// Whether the flow view replaces the tree on screen.
+    pub show_flow: bool,
+    last_flow_draw: Instant,
     /// Directories that have no inotify watch (limit hit, or the add failed).
     pub unwatched: u64,
     watcher: Option<RecommendedWatcher>,
@@ -96,6 +104,10 @@ impl App {
         Self {
             scanning: true,
             scan_started: Instant::now(),
+            scan_trace: "scan-initial".into(),
+            flow: None,
+            show_flow: false,
+            last_flow_draw: Instant::now(),
             unwatched: 0,
             watcher,
             watch_limit_hit: false,
@@ -120,7 +132,7 @@ impl App {
     }
 
     /// Apply one drained batch of watcher output.
-    #[instrument(skip_all, fields(batch_id = %batch_id, events = events.len()))]
+    #[instrument(skip_all, fields(trace_id = %batch_id, events = events.len()))]
     pub fn apply_fs(&mut self, events: Vec<notify::Result<Event>>, batch_id: &str) {
         let started = Instant::now();
         let changes_before = self.log.len();
@@ -142,6 +154,8 @@ impl App {
                 let change = self.tree.reset();
                 self.scanning = true;
                 self.scan_started = Instant::now();
+                self.scan_trace = format!("{batch_id}-rescan");
+                info!(scan_trace = %self.scan_trace, "rescan gets its own trace ID");
                 self.record(change);
                 // The rest of this batch describes a tree we just threw away.
                 break;
@@ -267,6 +281,7 @@ impl App {
         watched
     }
 
+    #[instrument(skip_all, fields(peer = "inotify", dirs = dirs.len()))]
     fn watch(&mut self, dirs: &[PathBuf]) {
         let Some(w) = self.watcher.as_mut().filter(|_| !self.watch_limit_hit) else {
             self.unwatched += dirs.len() as u64;
@@ -296,6 +311,7 @@ impl App {
 
     /// Called every loop iteration while scanning. Returns true once the scan is done.
     pub fn scan_step(&mut self, budget: Duration) -> bool {
+        let _slice = info_span!("scan_slice", trace_id = %self.scan_trace).entered();
         self.pump(Some(budget));
         if self.tree.pending_len() == 0 {
             self.scanning = false;
@@ -328,6 +344,13 @@ impl App {
         let before = self.flashes.len();
         self.flashes.retain(|_, f| now - f.at < FLASH);
         if self.flashes.len() != before || !self.flashes.is_empty() {
+            self.dirty = true;
+        }
+
+        // The flow view's data changes without any event dulive itself watches, so redraw
+        // it on a timer while it is open (4 fps is enough for per-second rates).
+        if self.show_flow && now - self.last_flow_draw >= Duration::from_millis(250) {
+            self.last_flow_draw = now;
             self.dirty = true;
         }
 
@@ -447,7 +470,7 @@ impl App {
         0
     }
 
-    #[instrument(skip(self, key), fields(action_id = %action_id, key = ?key.code, mods = ?key.modifiers))]
+    #[instrument(skip(self, key), fields(trace_id = %action_id, key = ?key.code, mods = ?key.modifiers))]
     pub fn on_key(&mut self, key: KeyEvent, action_id: &str) {
         // Raw mode delivers Ctrl+C as a plain 'c' with a modifier, which would otherwise
         // hit the clear-log binding.
@@ -456,10 +479,18 @@ impl App {
             self.quit = true;
             return;
         }
+        self.dirty = true;
+        if self.show_flow {
+            let used = self.flow.as_mut().is_some_and(|v| v.handle_key(key));
+            if !used && matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t')) {
+                self.show_flow = false;
+                info!(key = ?key.code, "flow view closed because the view did not use the key");
+            }
+            return;
+        }
         let rows = self.visible_rows();
         let idx = self.selected_index(&rows);
         let row = &rows[idx];
-        self.dirty = true;
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => {
                 info!("quit requested");
@@ -496,6 +527,10 @@ impl App {
             KeyCode::Char('c') => {
                 self.log.clear();
                 self.status = None;
+            }
+            KeyCode::Char('t') if self.flow.is_some() => {
+                self.show_flow = true;
+                info!("flow view opened");
             }
             _ => self.dirty = false,
         }
@@ -595,5 +630,53 @@ mod tests {
         let rows = app.visible_rows();
         let i = app.selected_index(&rows);
         assert_eq!(app.tree.path_of(rows[i].id), r.join("d"));
+    }
+
+    /// A real scan of a temp dir with a watcher, then the flow view rendered headlessly.
+    #[test]
+    fn flow_view_shows_scan_topology() {
+        use ratatui::{Terminal, backend::TestBackend};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        for d in ["a", "a/b", "c"] {
+            fs::create_dir_all(tmp.path().join(d)).unwrap();
+            fs::write(tmp.path().join(d).join("f.bin"), vec![0u8; 4096]).unwrap();
+        }
+        let (layer, flow) = flowmap::layer(&crate::topology());
+        let sub = tracing_subscriber::registry().with(layer);
+        let mut app = tracing::subscriber::with_default(sub, || {
+            let watcher = notify::recommended_watcher(|_| {}).unwrap();
+            let root = tmp.path().canonicalize().unwrap();
+            let mut app = App::new(Tree::new(root, Scope::default()), Some(watcher));
+            app.scan_trace = "test-scan".into();
+            let _run = tracing::info_span!("run").entered();
+            while !app.scan_step(Duration::from_millis(40)) {}
+            app.flow = Some(flowmap::FlowView::new(flow.clone()));
+            app.on_key(KeyEvent::from(KeyCode::Char('t')), "test-key-1");
+            app.on_key(KeyEvent::from(KeyCode::Char('i')), "test-key-2");
+            app
+        });
+        assert!(app.show_flow);
+        let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let mut screen = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                screen.push_str(buf[(x, y)].symbol());
+            }
+            screen.push('\n');
+        }
+        println!("{screen}");
+        for want in ["Event loop", "App state", "Size tree", "inotify", "filesystem"] {
+            assert!(screen.contains(want), "missing {want}");
+        }
+        app.on_key(KeyEvent::from(KeyCode::Esc), "test-key-3");
+        assert!(!app.show_flow, "Esc on the graph closes the flow view");
+        app.on_key(KeyEvent::from(KeyCode::Char('t')), "test-key-4");
+        assert!(app.show_flow, "t opens it again");
+        app.on_key(KeyEvent::from(KeyCode::Char('t')), "test-key-5");
+        assert!(!app.show_flow, "t closes it: flowmap does not bind t");
     }
 }

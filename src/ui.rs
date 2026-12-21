@@ -54,6 +54,12 @@ fn rel<'a>(root: &Path, p: &'a Path) -> std::borrow::Cow<'a, str> {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    if app.show_flow
+        && let Some(view) = app.flow.as_mut()
+    {
+        view.render(f, area);
+        return;
+    }
     let log_h = if app.show_log { Constraint::Percentage(35) } else { Constraint::Length(0) };
     let [header, tree, log, footer] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(3), log_h, Constraint::Length(1)]).areas(area);
@@ -99,7 +105,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     let mut foot = vec![Span::raw(
-        " n/e move  h/i fold  s sort  tab log  c clear  q quit",
+        " n/e move  h/i fold  s sort  tab log  c clear  t flow  q quit",
     )
     .dim()];
     if let Some(s) = &app.status {

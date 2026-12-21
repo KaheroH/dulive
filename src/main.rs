@@ -70,7 +70,7 @@ fn main() -> Result<()> {
     if !root.is_dir() {
         return Err(eyre!("{} is not a directory", root.display()));
     }
-    let (_log_guard, log_dir) = init_logging(cli.log_dir.clone())?;
+    let (_log_guard, log_dir, flow) = init_logging(cli.log_dir.clone())?;
 
     let session_id = format!(
         "{:x}-{:x}",
@@ -82,7 +82,7 @@ fn main() -> Result<()> {
 
     let scope = build_scope(&root, &cli, &log_dir)?;
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, root, scope, cli.icons, &session_id);
+    let result = run(&mut terminal, root, scope, cli.icons, &session_id, flow);
     ratatui::restore();
     if let Err(e) = &result {
         tracing::error!(error = ?e, "exiting with error");
@@ -121,7 +121,23 @@ fn build_scope(root: &std::path::Path, cli: &Cli, log_dir: &std::path::Path) -> 
     Ok(Scope { one_filesystem, excludes })
 }
 
-fn init_logging(dir: Option<PathBuf>) -> Result<(tracing_appender::non_blocking::WorkerGuard, PathBuf)> {
+/// dulive's components for the flow view, left to right in the direction data moves: keys and
+/// the loop drive the app, the app drives the tree, and both touch the kernel.
+pub fn topology() -> flowmap::Topology {
+    flowmap::Topology::new("dulive")
+        .column("Input")
+        .node("loop", "Event loop", &["dulive"])
+        .node("ui", "Render", &["dulive::ui"])
+        .column("App")
+        .node("app", "App state", &["dulive::app"])
+        .column("Tree")
+        .node("tree", "Size tree", &["dulive::model"])
+        .column("Kernel")
+        .node("inotify", "inotify", &[])
+        .node("filesystem", "filesystem", &[])
+}
+
+fn init_logging(dir: Option<PathBuf>) -> Result<(tracing_appender::non_blocking::WorkerGuard, PathBuf, flowmap::Flow)> {
     let dir = match dir {
         Some(d) => d,
         None => std::env::var_os("XDG_STATE_HOME")
@@ -139,12 +155,15 @@ fn init_logging(dir: Option<PathBuf>) -> Result<(tracing_appender::non_blocking:
         .build(&dir)
         .wrap_err("cannot open log file")?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
+    let (flow_layer, flow) = flowmap::layer(&topology());
+    // The EnvFilter is a global layer, so the file log and the flow view see the same events.
     tracing_subscriber::registry()
         .with(EnvFilter::try_from_env("DULIVE_LOG").unwrap_or_else(|_| EnvFilter::new("info")))
         .with(tracing_subscriber::fmt::layer().with_writer(writer).with_ansi(false))
+        .with(flow_layer)
         .with(tracing_error::ErrorLayer::default())
         .init();
-    Ok((guard, dir))
+    Ok((guard, dir, flow))
 }
 
 #[instrument(skip_all)]
@@ -154,6 +173,7 @@ fn run(
     scope: Scope,
     icons: IconSet,
     session_id: &str,
+    flow: flowmap::Flow,
 ) -> Result<()> {
     // Directories are watched one by one as the scan reaches them (see Tree), rather
     // than with one recursive watch on the root, which would walk the whole tree up front
@@ -166,7 +186,9 @@ fn run(
 
     let mut app = App::new(Tree::new(root, scope), Some(watcher));
     app.icons = icons;
-    info!(?icons, "icon set chosen");
+    app.scan_trace = format!("{session_id}-scan");
+    app.flow = Some(flowmap::FlowView::new(flow));
+    info!(?icons, scan_trace = %app.scan_trace, "icon set chosen");
 
     let mut seq: u64 = 0;
     let mut next_id = || {

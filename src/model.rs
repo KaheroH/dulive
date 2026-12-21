@@ -249,6 +249,7 @@ impl Tree {
     /// Read watched directories until they are all done (true) or `deadline` passes
     /// (false). A directory can be left half-read and resumed on the next call, because
     /// one directory alone can be huge: /nix/store holds ~100k entries.
+    #[instrument(skip_all, fields(peer = "filesystem"))]
     pub fn read_some(&mut self, deadline: Option<Instant>) -> bool {
         const CHECK_EVERY: usize = 64;
         loop {
