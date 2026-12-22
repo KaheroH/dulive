@@ -606,7 +606,7 @@ checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 [[package]]
 name = "flowmap"
 version = "0.1.0"
-source = "git+https://github.com/KaheroH/flowmap?rev=2e33cf8708a32e5909119d4e5b6bc01d23cf24f8#2e33cf8708a32e5909119d4e5b6bc01d23cf24f8"
+source = "git+https://github.com/KaheroH/flowmap?rev=7cbb6a8fd1027ea96f7156c6a2237f2681528cf2#7cbb6a8fd1027ea96f7156c6a2237f2681528cf2"
 dependencies = [
  "chrono",
  "ratatui",
