@@ -2,6 +2,7 @@
 
 use std::{path::Path, time::Instant};
 
+use palette::tui as p;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
@@ -36,10 +37,10 @@ fn signed(delta: i64) -> String {
 
 fn color(kind: ChangeKind) -> Color {
     match kind {
-        ChangeKind::Created | ChangeKind::Grew => Color::Green,
-        ChangeKind::Shrank | ChangeKind::Deleted => Color::Red,
-        ChangeKind::Moved => Color::Blue,
-        ChangeKind::Rescanned => Color::Yellow,
+        ChangeKind::Created | ChangeKind::Grew => p::ok(),
+        ChangeKind::Shrank | ChangeKind::Deleted => p::error(),
+        ChangeKind::Moved => p::info(),
+        ChangeKind::Rescanned => p::warn(),
     }
 }
 
@@ -76,12 +77,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     t.pending_len(),
                     app.scan_started.elapsed().as_secs_f64()
                 ))
-                .cyan()
+                .fg(p::info())
             } else {
                 Span::raw("")
             },
             if t.scan_errors() > 0 {
-                Span::raw(format!("   {} unreadable", t.scan_errors())).yellow()
+                Span::raw(format!("   {} unreadable", t.scan_errors())).fg(p::warn())
             } else {
                 Span::raw("")
             },
@@ -91,7 +92,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 Span::raw(format!("   {} skipped", t.skipped().len())).dim()
             },
             if app.unwatched > 0 {
-                Span::raw(format!("   {} not live", app.unwatched)).yellow()
+                Span::raw(format!("   {} not live", app.unwatched)).fg(p::warn())
             } else {
                 Span::raw("")
             },
@@ -109,7 +110,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     )
     .dim()];
     if let Some(s) = &app.status {
-        foot.push(Span::raw(format!("   {s}")).yellow());
+        foot.push(Span::raw(format!("   {s}")).fg(p::warn()));
     }
     foot.push(Span::raw(format!("   events/s: {}", app.events_per_sec)));
     f.render_widget(Line::from(foot), footer);

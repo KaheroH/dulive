@@ -130,11 +130,14 @@ pub fn topology() -> flowmap::Topology {
         .node("ui", "Render", &["dulive::ui"])
         .column("App")
         .node("app", "App state", &["dulive::app"])
+        // Loads ~/.config/theme/palette.toml and reloads it on change; spans carry peer = "theme_file".
+        .node("palette", "Theme", &["palette"])
         .column("Tree")
         .node("tree", "Size tree", &["dulive::model"])
         .column("Kernel")
         .node("inotify", "inotify", &[])
         .node("filesystem", "filesystem", &[])
+        .node("theme_file", "Theme file", &[])
 }
 
 fn init_logging(dir: Option<PathBuf>) -> Result<(tracing_appender::non_blocking::WorkerGuard, PathBuf, flowmap::Flow)> {
@@ -190,6 +193,10 @@ fn run(
     app.flow = Some(flowmap::FlowView::new(flow));
     info!(?icons, scan_trace = %app.scan_trace, "icon set chosen");
 
+    // Live theme reload; palette logs why if it cannot watch, and the theme stays as loaded.
+    let _theme_watch = palette::watch().ok();
+    let mut theme_generation = palette::generation();
+
     let mut seq: u64 = 0;
     let mut next_id = || {
         seq += 1;
@@ -197,6 +204,13 @@ fn run(
     };
 
     while !app.quit {
+        // The loop only draws when something changed, so a theme reload has to say so.
+        let generation = palette::generation();
+        if generation != theme_generation {
+            debug!(generation, "theme reloaded; redrawing with the new colours");
+            theme_generation = generation;
+            app.dirty = true;
+        }
         if app.dirty {
             terminal.draw(|f| ui::draw(f, &mut app))?;
             app.dirty = false;
