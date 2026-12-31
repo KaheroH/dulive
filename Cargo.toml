@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/KaheroH/dulive"
 
 [dependencies]
-flowmap = { git = "https://github.com/KaheroH/flowmap", rev = "99bb1b883fa01612dc33de47a8fab099aba9cbc6" }
+flowmap = { git = "https://github.com/KaheroH/flowmap", rev = "ee22d04ad9e552aa19c360ce0dfbe243b499c073" }
 palette = { git = "https://github.com/KaheroH/palette", branch = "root" }
 clap = { version = "4.6.10", features = ["derive"] }
 color-eyre = "0.6.5"

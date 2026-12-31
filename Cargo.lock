@@ -616,7 +616,7 @@ checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 [[package]]
 name = "flowmap"
 version = "0.1.0"
-source = "git+https://github.com/KaheroH/flowmap?rev=99bb1b883fa01612dc33de47a8fab099aba9cbc6#99bb1b883fa01612dc33de47a8fab099aba9cbc6"
+source = "git+https://github.com/KaheroH/flowmap?rev=ee22d04ad9e552aa19c360ce0dfbe243b499c073#ee22d04ad9e552aa19c360ce0dfbe243b499c073"
 dependencies = [
  "chrono",
  "palette 0.1.0",
@@ -1238,7 +1238,7 @@ checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 [[package]]
 name = "palette"
 version = "0.1.0"
-source = "git+https://github.com/KaheroH/palette?branch=root#55ad4d3ee57bc691ed4762a8882ed259f2296692"
+source = "git+https://github.com/KaheroH/palette?branch=root#aa1d01368266955a73dd991fc53cdd63af770a3f"
 dependencies = [
  "arc-swap",
  "notify",

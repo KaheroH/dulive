@@ -2,13 +2,13 @@
 
 use std::{path::Path, time::Instant};
 
-use palette::tui as p;
+use palette::tui::{self as p, chrome};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, List, ListItem, Row, Table, TableState},
+    widgets::{Cell, List, ListItem, Row, Table, TableState},
 };
 
 use crate::{
@@ -61,18 +61,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         view.render(f, area);
         return;
     }
+    let [header, body, footer] = chrome::frame(f, area);
     let log_h = if app.show_log { Constraint::Percentage(35) } else { Constraint::Length(0) };
-    let [header, tree, log, footer] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(3), log_h, Constraint::Length(1)]).areas(area);
+    let [tree, log] = Layout::vertical([Constraint::Min(3), log_h]).areas(body);
 
     let t = &app.tree;
-    f.render_widget(
-        Line::from(vec![
-            Span::raw(format!(" {}", t.root().display())).bold(),
-            Span::raw(format!("   {}   {} files", human(t.total_size()), t.total_files())),
+    let mut segs = vec![
+        Line::from(Span::raw(t.root().display().to_string()).fg(p::info())),
+        Line::from(format!("{}  {} files", human(t.total_size()), t.total_files())),
+        Line::from(format!("{} events/s", app.events_per_sec)),
+    ];
+    let state: Vec<Span> = vec![
             if app.scanning {
                 Span::raw(format!(
-                    "   scanning… {} dirs read, {} queued, {:.0}s",
+                    "scanning… {} dirs read, {} queued, {:.0}s  ",
                     t.total_dirs().saturating_sub(t.pending_len()),
                     t.pending_len(),
                     app.scan_started.elapsed().as_secs_f64()
@@ -82,41 +84,52 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 Span::raw("")
             },
             if t.scan_errors() > 0 {
-                Span::raw(format!("   {} unreadable", t.scan_errors())).fg(p::warn())
+                Span::raw(format!("{} unreadable  ", t.scan_errors())).fg(p::warn())
             } else {
                 Span::raw("")
             },
             if t.skipped().is_empty() {
                 Span::raw("")
             } else {
-                Span::raw(format!("   {} skipped", t.skipped().len())).dim()
+                Span::raw(format!("{} skipped  ", t.skipped().len())).fg(p::muted())
             },
             if app.unwatched > 0 {
-                Span::raw(format!("   {} not live", app.unwatched)).fg(p::warn())
+                Span::raw(format!("{} not live", app.unwatched)).fg(p::warn())
             } else {
                 Span::raw("")
             },
-        ]),
-        header,
-    );
+    ];
+    if state.iter().any(|s| !s.content.is_empty()) {
+        segs.push(Line::from(state));
+    }
+    f.render_widget(chrome::bar(chrome::header("dulive", segs)), header);
 
     draw_tree(f, app, tree);
     if app.show_log {
         draw_log(f, app, log);
     }
 
-    let mut foot = vec![Span::raw(
-        " n/e move  h/i fold  s sort  tab log  c clear  t flow  q quit",
-    )
-    .dim()];
-    if let Some(s) = &app.status {
-        foot.push(Span::raw(format!("   {s}")).fg(p::warn()));
-    }
-    foot.push(Span::raw(format!("   events/s: {}", app.events_per_sec)));
-    f.render_widget(Line::from(foot), footer);
+    let problem = app
+        .flow
+        .as_ref()
+        .and_then(|v| v.flow().latest_problem(std::time::Duration::from_secs(chrome::PROBLEM_SECS)));
+    let foot = if let Some(s) = &app.status {
+        Line::from(Span::raw(format!(" {s}")).fg(p::warn()))
+    } else if let Some(pr) = problem {
+        chrome::problem(&pr.at.format("%H:%M:%S").to_string(), pr.level, pr.text)
+    } else {
+        chrome::hints("n/e move  h/i fold  s sort  tab log  c clear  t flow  q quit")
+    };
+    f.render_widget(chrome::bar(foot), footer);
 }
 
 fn draw_tree(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
+    let block = chrome::block(chrome::title("Tree"), true);
+    let area = {
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        inner
+    };
     let rows = app.visible_rows();
     let selected = app.selected_index(&rows);
     let now = Instant::now();
@@ -160,7 +173,7 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
                 (IconSet::None, false) => Span::raw(""),
             };
             let name = Line::from(vec![
-                Span::raw(r.prefix.clone()).dim(),
+                Span::raw(r.prefix.clone()).fg(p::muted()),
                 icon,
                 if r.is_dir { Span::raw(label).bold() } else { Span::raw(label) },
             ]);
@@ -186,7 +199,7 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
 
             Row::new(vec![
                 Cell::from(name),
-                Cell::from(bar(fraction)).dim(),
+                Cell::from(bar(fraction)).fg(p::muted()),
                 Cell::from(format!("{:>10}", human(size))),
                 Cell::from(change),
             ])
@@ -199,7 +212,7 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         [Constraint::Min(20), Constraint::Length(BAR_WIDTH as u16), Constraint::Length(10), Constraint::Length(16)],
     )
     .column_spacing(2)
-    .row_highlight_style(Style::new().reversed());
+    .row_highlight_style(chrome::selected(true));
     let mut state = TableState::default().with_selected(Some(selected - app.scroll));
     f.render_stateful_widget(table, area, &mut state);
 }
@@ -209,7 +222,7 @@ fn draw_log(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let items: Vec<ListItem> = app
         .log
         .iter()
-        .take(area.height as usize)
+        .take(area.height.saturating_sub(2) as usize)
         .map(|l| {
             let c = &l.change;
             let (label, sym) = match c.kind {
@@ -229,14 +242,14 @@ fn draw_log(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                 _ => human(c.size),
             };
             ListItem::new(Line::from(vec![
-                Span::raw(format!(" {}  ", l.time)).dim(),
+                Span::raw(format!("{}  ", l.time)).fg(p::muted()),
                 Span::raw(format!("{sym} {label:<7}")).fg(color(c.kind)),
                 Span::raw(format!("{what:<50}  ")),
                 Span::raw(format!("{amount:>12}")),
             ]))
         })
         .collect();
-    f.render_widget(List::new(items).block(Block::new().borders(Borders::TOP).title(" events ")), area);
+    f.render_widget(List::new(items).block(chrome::block(chrome::title("Events"), false)), area);
 }
 
 #[cfg(test)]
